@@ -23,8 +23,10 @@ import { User, Role, Permission } from '@prisma/client';
 import { assertCanRegisterRole } from './policies/registration.policy';
 
 import { generateTemporaryPassword } from './utils/password-generator';
+import { randomUUID } from 'crypto';
 import { EmailService } from 'src/email/email.service';
 import { ChangePasswordDto } from './dto/change-password.dto';
+import { TokenBlacklistService } from './token-blacklist.service';
 
 @Injectable()
 export class AuthService {
@@ -32,6 +34,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly emailService: EmailService,
+    private readonly tokenBlacklist: TokenBlacklistService,
   ) { }
 
   /**
@@ -54,9 +57,11 @@ export class AuthService {
     const password = registerDto.password || generateTemporaryPassword();
     const passwordHash = await bcrypt.hash(password, 12);
     
-    // By default, registration is for STUDENT unless specified otherwise,
-    // though the endpoint comment suggests it's primarily for students.
+    // Public registration cannot self-assign privileged administrative roles
     const role = registerDto.role || Role.STUDENT;
+    if (role === Role.SUPER_ADMIN || role === Role.ADMIN) {
+      throw new ForbiddenException('Public registration is not permitted for administrative roles');
+    }
 
     if (role === Role.STUDENT) {
       if (!registerDto.parent) {
@@ -624,6 +629,7 @@ export class AuthService {
     const payload = {
       sub: user.id,
       role: user.role,
+      jti: randomUUID(),
     };
 
     const accessToken = await this.jwtService.signAsync(payload);
@@ -632,6 +638,32 @@ export class AuthService {
       accessToken,
       user: this.sanitizeUser(user),
     };
+  }
+
+  async getProfile(currentUser: User) {
+    const rolePermissions = await this.prisma.rolePermission.findMany({
+      where: { role: currentUser.role },
+      select: { permission: true },
+    });
+
+    return {
+      ...this.sanitizeUser(currentUser),
+      permissions: rolePermissions.map((rp) => rp.permission),
+    };
+  }
+
+  logout(token?: string) {
+    if (token) {
+      const decoded = this.jwtService.decode<{ jti?: string; exp?: number }>(token);
+      if (decoded?.jti) {
+        const expiresAtMs = decoded.exp
+          ? decoded.exp * 1000
+          : Date.now() + 15 * 60 * 1000;
+        this.tokenBlacklist.revoke(decoded.jti, expiresAtMs);
+      }
+    }
+
+    return { message: 'Logged out successfully' };
   }
 
   /**

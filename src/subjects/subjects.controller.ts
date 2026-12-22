@@ -19,11 +19,13 @@ import { PermissionGuard } from '../auth/guards/permission.guard';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 
-import { Permission } from '@prisma/client';
+import { Permission, Role } from '@prisma/client';
 import { SubjectService } from './subjects.service';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
 
 @Controller('subjects')
-@UseGuards(JwtAuthGuard, PermissionGuard)
+@UseGuards(JwtAuthGuard, PermissionGuard, RolesGuard)
 export class SubjectController {
   constructor(
     private readonly subjectService: SubjectService,
@@ -33,6 +35,7 @@ export class SubjectController {
   @RequirePermissions(
     Permission.SUBJECT_CREATE,
   )
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
   create(
     @Body() createSubjectDto: CreateSubjectDto,
   ) {
@@ -61,6 +64,7 @@ export class SubjectController {
   @RequirePermissions(
     Permission.SUBJECT_UPDATE,
   )
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
   update(
     @Param('id') id: string,
     @Body() updateSubjectDto: UpdateSubjectDto,
@@ -75,6 +79,7 @@ export class SubjectController {
   @RequirePermissions(
     Permission.SUBJECT_DELETE,
   )
+  @Roles(Role.SUPER_ADMIN)
   remove(@Param('id') id: string) {
     return this.subjectService.remove(id);
   }

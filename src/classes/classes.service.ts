@@ -1,10 +1,13 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Role, type User } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { AccessControlService } from '../auth/access-control.service';
 
 
 import { UpdateClassDto } from './dto/update-class.dto';
@@ -14,6 +17,7 @@ import { CreateClassDto } from './dto/create-class.dto';
 export class ClassService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly accessControl: AccessControlService,
   ) { }
 
   async create(createClassDto: CreateClassDto) {
@@ -63,8 +67,16 @@ export class ClassService {
     });
   }
 
-  async findAll() {
+  async findAll(currentUser?: User) {
+    let where: { id: { in: string[] } } | undefined;
+
+    if (currentUser?.role === Role.TEACHER) {
+      const classIds = await this.accessControl.getTeacherClassIds(currentUser.id);
+      where = { id: { in: classIds } };
+    }
+
     return this.prisma.class.findMany({
+      where,
       include: {
         teacher: true,
         enrollments: true,
@@ -81,7 +93,14 @@ export class ClassService {
     });
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, currentUser?: User) {
+    if (currentUser?.role === Role.TEACHER) {
+      const classIds = await this.accessControl.getTeacherClassIds(currentUser.id);
+      if (!classIds.includes(id)) {
+        throw new ForbiddenException('You are not assigned to this class');
+      }
+    }
+
     const schoolClass =
       await this.prisma.class.findUnique({
         where: { id },

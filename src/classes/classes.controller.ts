@@ -18,11 +18,14 @@ import { PermissionGuard } from '../auth/guards/permission.guard';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 
-import { Permission } from '@prisma/client';
+import { Permission, Role, type User } from '@prisma/client';
 import { ClassService } from './classes.service';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
 
 @Controller('classes')
-@UseGuards(JwtAuthGuard, PermissionGuard)
+@UseGuards(JwtAuthGuard, PermissionGuard, RolesGuard)
 export class ClassController {
   constructor(
     private readonly classService: ClassService,
@@ -32,6 +35,7 @@ export class ClassController {
   @RequirePermissions(
     Permission.CLASS_CREATE,
   )
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
   create(
     @Body() createClassDto: CreateClassDto,
   ) {
@@ -44,22 +48,23 @@ export class ClassController {
   @RequirePermissions(
     Permission.CLASS_READ,
   )
-  findAll() {
-    return this.classService.findAll();
+  findAll(@CurrentUser() currentUser: User) {
+    return this.classService.findAll(currentUser);
   }
 
   @Get(':id')
   @RequirePermissions(
     Permission.CLASS_READ,
   )
-  findOne(@Param('id') id: string) {
-    return this.classService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() currentUser: User) {
+    return this.classService.findOne(id, currentUser);
   }
 
   @Patch(':id')
   @RequirePermissions(
     Permission.CLASS_UPDATE,
   )
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
   update(
     @Param('id') id: string,
     @Body() updateClassDto: UpdateClassDto,
@@ -74,6 +79,7 @@ export class ClassController {
   @RequirePermissions(
     Permission.CLASS_DELETE,
   )
+  @Roles(Role.SUPER_ADMIN)
   remove(@Param('id') id: string) {
     return this.classService.remove(id);
   }

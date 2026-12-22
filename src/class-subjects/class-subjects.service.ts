@@ -1,10 +1,13 @@
 import {
     ConflictException,
+    ForbiddenException,
     Injectable,
     NotFoundException,
 } from '@nestjs/common';
+import { Prisma, Role, type User } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { AccessControlService } from '../auth/access-control.service';
 
 import { CreateClassSubjectDto } from './dto/create-class-subject.dto';
 import { UpdateClassSubjectDto } from './dto/update-class-subject.dto';
@@ -13,6 +16,7 @@ import { UpdateClassSubjectDto } from './dto/update-class-subject.dto';
 export class ClassSubjectService {
     constructor(
         private readonly prisma: PrismaService,
+        private readonly accessControl: AccessControlService,
     ) { }
 
     async create(
@@ -93,9 +97,18 @@ export class ClassSubjectService {
         });
     }
 
-    async findAll(classId?: string) {
+    async findAll(classId?: string, currentUser?: User) {
+        const where: Prisma.ClassSubjectWhereInput = {};
+        if (classId) {
+            where.classId = classId;
+        }
+        if (currentUser?.role === Role.TEACHER) {
+            const teacherId = await this.accessControl.getTeacherIdForUser(currentUser.id);
+            where.teacherId = teacherId ?? '__none__';
+        }
+
         return this.prisma.classSubject.findMany({
-            where: classId ? { classId } : undefined,
+            where,
             include: {
                 class: true,
                 subject: true,
@@ -107,7 +120,7 @@ export class ClassSubjectService {
         });
     }
 
-    async findOne(id: string) {
+    async findOne(id: string, currentUser?: User) {
         const classSubject =
             await this.prisma.classSubject.findUnique({
                 where: { id },
@@ -117,6 +130,13 @@ export class ClassSubjectService {
                     teacher: true,
                 },
             });
+
+        if (classSubject && currentUser?.role === Role.TEACHER) {
+            const teacherId = await this.accessControl.getTeacherIdForUser(currentUser.id);
+            if (classSubject.teacherId !== teacherId) {
+                throw new ForbiddenException('You are not assigned to this class subject');
+            }
+        }
 
         if (!classSubject) {
             throw new NotFoundException(

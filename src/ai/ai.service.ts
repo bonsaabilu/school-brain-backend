@@ -1,6 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
+import { type User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { AccessControlService } from '../auth/access-control.service';
 import { firstValueFrom } from 'rxjs';
 
 @Injectable()
@@ -21,6 +23,7 @@ export class AiService {
   constructor(
     private readonly httpService: HttpService,
     private readonly prisma: PrismaService,
+    private readonly accessControl: AccessControlService,
   ) {}
 
   /**
@@ -48,9 +51,13 @@ export class AiService {
   }
 
   /**
-   * Evaluates a single student by ID
+   * Evaluates a single student by ID (enforcing relationship-based access when called by a user)
    */
-  async evaluateStudentRisk(studentId: string) {
+  async evaluateStudentRisk(studentId: string, currentUser?: User) {
+    if (currentUser) {
+      await this.accessControl.assertCanAccessStudent(currentUser, studentId);
+    }
+
     try {
       const student = await this.prisma.student.findUnique({
         where: { id: studentId },
@@ -60,7 +67,7 @@ export class AiService {
         },
       });
 
-      if (!student) throw new Error(`Student ${studentId} not found`);
+      if (!student) throw new NotFoundException(`Student ${studentId} not found`);
 
       return this.evaluateStudentData(student);
     } catch (error) {

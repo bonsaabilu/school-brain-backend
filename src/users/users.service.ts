@@ -1,9 +1,16 @@
-import { Injectable } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Role, type User } from '@prisma/client';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { generateTemporaryPassword } from '../auth/utils/password-generator';
+import { assertCanRegisterRole } from '../auth/policies/registration.policy';
+import { SAFE_USER_SELECT } from '../auth/constants/user-select';
 import * as bcrypt from 'bcrypt';
 
 @Injectable()
@@ -13,7 +20,11 @@ export class UsersService {
     private readonly emailService: EmailService,
   ) {}
 
-  async create(createUserDto: CreateUserDto) {
+  async create(createUserDto: CreateUserDto, currentUser?: User) {
+    const requestedRole = createUserDto.role || Role.STUDENT;
+    if (currentUser) {
+      assertCanRegisterRole(currentUser.role, requestedRole);
+    }
     const rawPassword = createUserDto.password || generateTemporaryPassword();
     const passwordHash = await bcrypt.hash(rawPassword, 12);
     const mustChangePassword = !createUserDto.password || createUserDto.role === 'STUDENT';
@@ -167,8 +178,12 @@ export class UsersService {
     return result.user;
   }
 
-  async findAll() {
+  async findAll(currentUser?: User) {
     return this.prisma.user.findMany({
+      where:
+        currentUser?.role === Role.ADMIN
+          ? { role: { not: Role.SUPER_ADMIN } }
+          : undefined,
       select: {
         id: true,
         firstName: true,
@@ -200,27 +215,59 @@ export class UsersService {
     });
   }
 
-  findOne(id: string) {
-    return this.prisma.user.findUnique({ where: { id } });
+  async findOne(id: string, currentUser?: User) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: SAFE_USER_SELECT,
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    if (currentUser?.role === Role.ADMIN && user.role === Role.SUPER_ADMIN) {
+      throw new ForbiddenException('Cannot access Super Admin accounts');
+    }
+    return user;
   }
 
-  async update(id: string, updateUserDto: UpdateUserDto) {
+  async update(id: string, updateUserDto: UpdateUserDto, currentUser?: User) {
+    const target = await this.findOne(id, currentUser);
+
+    if (currentUser?.role !== Role.SUPER_ADMIN) {
+      if (target.role === Role.ADMIN || target.role === Role.SUPER_ADMIN) {
+        throw new ForbiddenException('Only Super Admin can modify administrator accounts');
+      }
+      if (updateUserDto.role !== undefined && updateUserDto.role !== target.role) {
+        throw new ForbiddenException('Only Super Admin can change user roles');
+      }
+    }
+
     return this.prisma.user.update({
       where: { id },
       data: updateUserDto,
+      select: SAFE_USER_SELECT,
     });
   }
 
-  async approve(id: string) {
+  async approve(id: string, currentUser?: User) {
+    const target = await this.findOne(id, currentUser);
+    if (
+      currentUser?.role === Role.ADMIN &&
+      (target.role === Role.ADMIN || target.role === Role.SUPER_ADMIN)
+    ) {
+      throw new ForbiddenException('Only Super Admin can approve administrator accounts');
+    }
+
     return this.prisma.user.update({
       where: { id },
       data: { isActive: true },
+      select: SAFE_USER_SELECT,
     });
   }
 
   async remove(id: string) {
     return this.prisma.user.delete({
       where: { id },
+      select: SAFE_USER_SELECT,
     });
   }
 }

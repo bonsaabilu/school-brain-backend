@@ -7,17 +7,19 @@ import {
 
 import { PrismaService } from '../prisma/prisma.service';
 import { AiService } from '../ai/ai.service';
+import { AccessControlService } from '../auth/access-control.service';
 
 import { CreateAttendanceDto } from './dto/create-attendance.dto';
 import { UpdateAttendanceDto } from './dto/update-attendance.dto';
 
-import { Role, User } from '@prisma/client';
+import { Prisma, Role, User } from '@prisma/client';
 
 @Injectable()
 export class AttendanceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly aiService: AiService,
+    private readonly accessControl: AccessControlService,
   ) { }
 
   async create(
@@ -190,7 +192,7 @@ export class AttendanceService {
     return created;
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, currentUser?: User) {
     const attendance =
       await this.prisma.attendance.findUnique({
         where: {
@@ -215,11 +217,32 @@ export class AttendanceService {
       );
     }
 
+    if (currentUser) {
+      await this.accessControl.assertCanAccessStudent(
+        currentUser,
+        attendance.studentId,
+      );
+    }
+
     return attendance;
   }
 
-  async findAll() {
+  async findAll(currentUser: User) {
+    let where: Prisma.AttendanceWhereInput | undefined;
+
+    if (currentUser.role === Role.STUDENT) {
+      const studentId = await this.accessControl.getStudentIdForUser(currentUser.id);
+      where = { studentId: studentId ?? '__none__' };
+    } else if (currentUser.role === Role.PARENT) {
+      const childIds = await this.accessControl.getParentChildIds(currentUser.id);
+      where = { studentId: { in: childIds } };
+    } else if (currentUser.role === Role.TEACHER) {
+      const classSubjectIds = await this.accessControl.getTeacherClassSubjectIds(currentUser.id);
+      where = { classSubjectId: { in: classSubjectIds } };
+    }
+
     return this.prisma.attendance.findMany({
+      where,
       include: {
         student: true,
         classSubject: {
@@ -236,7 +259,9 @@ export class AttendanceService {
     });
   }
 
-  async findByStudent(studentId: string) {
+  async findByStudent(studentId: string, currentUser: User) {
+    await this.accessControl.assertCanAccessStudent(currentUser, studentId);
+
     return this.prisma.attendance.findMany({
       where: {
         studentId,
@@ -258,7 +283,19 @@ export class AttendanceService {
 
   async findByClassSubject(
     classSubjectId: string,
+    currentUser: User,
   ) {
+    if (currentUser.role === Role.STUDENT || currentUser.role === Role.PARENT) {
+      throw new ForbiddenException('You cannot list class-wide attendance records');
+    }
+
+    if (currentUser.role === Role.TEACHER) {
+      const classSubjectIds = await this.accessControl.getTeacherClassSubjectIds(currentUser.id);
+      if (!classSubjectIds.includes(classSubjectId)) {
+        throw new ForbiddenException('You are not assigned to this class subject');
+      }
+    }
+
     return this.prisma.attendance.findMany({
       where: {
         classSubjectId,

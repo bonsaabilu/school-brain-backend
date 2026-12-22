@@ -1,10 +1,13 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma, Role, type User } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { AccessControlService } from '../auth/access-control.service';
 
 import { CreateEnrollmentDto } from './dto/create-enrollment.dto';
 
@@ -12,6 +15,7 @@ import { CreateEnrollmentDto } from './dto/create-enrollment.dto';
 export class EnrollmentService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly accessControl: AccessControlService,
   ) { }
 
   async create(dto: CreateEnrollmentDto) {
@@ -83,8 +87,22 @@ export class EnrollmentService {
     });
   }
 
-  async findAll() {
+  async findAll(currentUser: User) {
+    let where: Prisma.EnrollmentWhereInput | undefined;
+
+    if (currentUser.role === Role.STUDENT) {
+      const studentId = await this.accessControl.getStudentIdForUser(currentUser.id);
+      where = { studentId: studentId ?? '__none__' };
+    } else if (currentUser.role === Role.PARENT) {
+      const childIds = await this.accessControl.getParentChildIds(currentUser.id);
+      where = { studentId: { in: childIds } };
+    } else if (currentUser.role === Role.TEACHER) {
+      const classIds = await this.accessControl.getTeacherClassIds(currentUser.id);
+      where = { classId: { in: classIds } };
+    }
+
     return this.prisma.enrollment.findMany({
+      where,
       include: {
         student: true,
         class: {
@@ -104,7 +122,7 @@ export class EnrollmentService {
     });
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, currentUser?: User) {
     const enrollment =
       await this.prisma.enrollment.findUnique({
         where: {
@@ -131,10 +149,28 @@ export class EnrollmentService {
       );
     }
 
+    if (currentUser) {
+      await this.accessControl.assertCanAccessStudent(
+        currentUser,
+        enrollment.studentId,
+      );
+    }
+
     return enrollment;
   }
 
-  async findByClass(classId: string) {
+  async findByClass(classId: string, currentUser: User) {
+    if (currentUser.role === Role.STUDENT || currentUser.role === Role.PARENT) {
+      throw new ForbiddenException('You cannot list class-wide enrollments');
+    }
+
+    if (currentUser.role === Role.TEACHER) {
+      const classIds = await this.accessControl.getTeacherClassIds(currentUser.id);
+      if (!classIds.includes(classId)) {
+        throw new ForbiddenException('You are not assigned to this class');
+      }
+    }
+
     const schoolClass =
       await this.prisma.class.findUnique({
         where: {
@@ -173,7 +209,9 @@ export class EnrollmentService {
     });
   }
 
-  async findByStudent(studentId: string) {
+  async findByStudent(studentId: string, currentUser: User) {
+    await this.accessControl.assertCanAccessStudent(currentUser, studentId);
+
     const student =
       await this.prisma.student.findUnique({
         where: {

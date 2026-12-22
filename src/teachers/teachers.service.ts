@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Role, type User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateTeacherDto } from './dto/create-teacher.dto';
 import { UpdateTeacherDto } from './dto/update-teacher.dto';
@@ -63,7 +68,7 @@ export class TeachersService {
     });
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, currentUser?: User) {
     const teacher = await this.prisma.teacher.findFirst({
       where: {
         OR: [
@@ -121,10 +126,21 @@ export class TeachersService {
       throw new NotFoundException(`Teacher with ID ${id} not found`);
     }
 
+    if (
+      currentUser?.role === Role.TEACHER &&
+      teacher.userId !== currentUser.id
+    ) {
+      throw new ForbiddenException('You can only access your own teacher profile');
+    }
+
     return teacher;
   }
 
-  async findByUser(userId: string) {
+  async findByUser(userId: string, currentUser?: User) {
+    if (currentUser?.role === Role.TEACHER && userId !== currentUser.id) {
+      throw new ForbiddenException('You can only access your own teacher profile');
+    }
+
     const teacher = await this.prisma.teacher.findFirst({
       where: { userId },
       include: {

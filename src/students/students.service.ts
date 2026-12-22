@@ -1,6 +1,13 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma, Role, type User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AiService } from '../ai/ai.service';
+import { AccessControlService } from '../auth/access-control.service';
+import { SAFE_USER_SELECT } from '../auth/constants/user-select';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { UpdateStudentDto } from './dto/update-student.dto';
 
@@ -9,16 +16,29 @@ export class StudentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly aiService: AiService,
+    private readonly accessControl: AccessControlService,
   ) {}
 
   create(createStudentDto: CreateStudentDto) {
     return 'This action adds a new student';
   }
 
-  async findAll() {
+  async findAll(currentUser: User) {
+    let where: Prisma.StudentWhereInput | undefined;
+
+    if (currentUser.role === Role.STUDENT) {
+      where = { userId: currentUser.id };
+    } else if (currentUser.role === Role.PARENT) {
+      where = { parents: { some: { parent: { userId: currentUser.id } } } };
+    } else if (currentUser.role === Role.TEACHER) {
+      const classIds = await this.accessControl.getTeacherClassIds(currentUser.id);
+      where = { enrollments: { some: { classId: { in: classIds } } } };
+    }
+
     const students = await this.prisma.student.findMany({
+      where,
       include: {
-        user: true,
+        user: { select: SAFE_USER_SELECT },
         attendances: true,
         grades: true,
         enrollments: {
@@ -64,11 +84,13 @@ export class StudentsService {
     return students;
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, currentUser: User) {
+    await this.accessControl.assertCanAccessStudent(currentUser, id);
+
     const student = await this.prisma.student.findUnique({
       where: { id },
       include: {
-        user: true,
+        user: { select: SAFE_USER_SELECT },
         attendances: {
           include: {
             classSubject: {
@@ -138,11 +160,15 @@ export class StudentsService {
     return student;
   }
 
-  async findByUserId(userId: string) {
+  async findByUserId(userId: string, currentUser: User) {
+    if (currentUser.role === Role.STUDENT && currentUser.id !== userId) {
+      throw new ForbiddenException('You can only access your own student record');
+    }
+
     const student = await this.prisma.student.findUnique({
       where: { userId },
       include: {
-        user: true,
+        user: { select: SAFE_USER_SELECT },
         attendances: {
           include: {
             classSubject: {
@@ -198,6 +224,8 @@ export class StudentsService {
       throw new NotFoundException(`Student profile for user ${userId} not found`);
     }
 
+    await this.accessControl.assertCanAccessStudent(currentUser, student.id);
+
     if (student.needsSupport === null || student.riskScore === null || student.riskScore === undefined) {
       try {
         const res = await this.aiService.evaluateStudentData(student);
@@ -211,8 +239,8 @@ export class StudentsService {
     return student;
   }
 
-  async getStudentSubjects(studentId: string) {
-    const student = await this.findOne(studentId);
+  async getStudentSubjects(studentId: string, currentUser: User) {
+    const student = await this.findOne(studentId, currentUser);
     const subjectsMap = new Map<string, any>();
 
     for (const enr of student.enrollments || []) {
@@ -235,7 +263,8 @@ export class StudentsService {
     return Array.from(subjectsMap.values());
   }
 
-  update(id: string, updateStudentDto: UpdateStudentDto) {
+  async update(id: string, updateStudentDto: UpdateStudentDto, currentUser: User) {
+    await this.accessControl.assertCanAccessStudent(currentUser, id);
     return `This action updates a #${id} student`;
   }
 
