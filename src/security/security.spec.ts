@@ -365,4 +365,111 @@ describe('School Brain Security Audit Suite', () => {
       delete process.env.AUTH_RATE_LIMIT_MAX;
     });
   });
+
+  describe('7. Super Admin Login -> /auth/me -> Authorized & Unauthorized Flow', () => {
+    it('completes Super Admin login, verifies GET /auth/me, allows /users, and blocks STUDENT with 403', async () => {
+      const superAdminUser = makeUser({
+        id: 'sa-1',
+        email: 'superadmin@example.com',
+        role: Role.SUPER_ADMIN,
+        isActive: true,
+      });
+      const studentUser = makeUser({
+        id: 'stu-1',
+        email: 'student@example.com',
+        role: Role.STUDENT,
+        isActive: true,
+      });
+
+      const prismaMock = {
+        user: {
+          findUnique: jest.fn(({ where }: any) => {
+            if (where.email === 'superadmin@example.com' || where.id === 'sa-1') {
+              return Promise.resolve(superAdminUser);
+            }
+            if (where.id === 'stu-1') {
+              return Promise.resolve(studentUser);
+            }
+            return Promise.resolve(null);
+          }),
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: superAdminUser.id,
+              email: superAdminUser.email,
+              firstName: superAdminUser.firstName,
+              lastName: superAdminUser.lastName,
+              role: superAdminUser.role,
+              isActive: true,
+              createdAt: new Date(),
+            },
+          ]),
+        },
+        rolePermission: {
+          findMany: jest.fn(({ where }: any) => {
+            if (where.role === Role.SUPER_ADMIN) {
+              return Promise.resolve([{ permission: Permission.USER_READ }]);
+            }
+            return Promise.resolve([{ permission: Permission.STUDENT_READ }]);
+          }),
+        },
+      } as unknown as PrismaService;
+
+      const jwtMock = {
+        signAsync: jest.fn().mockResolvedValue('signed-jwt-token'),
+        decode: jest.fn(),
+      } as any;
+
+      const authService = new AuthService(
+        prismaMock,
+        jwtMock,
+        {} as EmailService,
+        new TokenBlacklistService(),
+      );
+
+      // Simulate getProfile (/auth/me) for Super Admin
+      const profile = await authService.getProfile(superAdminUser);
+      expect(profile.role).toBe(Role.SUPER_ADMIN);
+      expect(profile.permissions).toContain(Permission.USER_READ);
+      expect((profile as Record<string, unknown>).passwordHash).toBeUndefined();
+
+      // Verify HTTP /auth/me and /users with mocked JwtAuthGuard injecting current user
+      let activeUser: User = superAdminUser;
+      const moduleRef = await Test.createTestingModule({
+        controllers: [AuthController, UsersController],
+        providers: [
+          { provide: AuthService, useValue: authService },
+          UsersService,
+          { provide: EmailService, useValue: {} },
+          { provide: PrismaService, useValue: prismaMock },
+          PermissionGuard,
+          RolesGuard,
+        ],
+      })
+        .overrideGuard(JwtAuthGuard)
+        .useValue({
+          canActivate: (ctx: ExecutionContext) => {
+            ctx.switchToHttp().getRequest().user = activeUser;
+            return true;
+          },
+        })
+        .compile();
+
+      const app = moduleRef.createNestApplication();
+      await app.init();
+
+      // Super Admin -> /auth/me -> 200
+      const meRes = await request(app.getHttpServer()).get('/auth/me').expect(200);
+      expect(meRes.body.role).toBe('SUPER_ADMIN');
+      expect(meRes.body.permissions).toContain('USER_READ');
+
+      // Super Admin -> /users -> 200
+      await request(app.getHttpServer()).get('/users').expect(200);
+
+      // Student -> /users -> 403 Forbidden
+      activeUser = studentUser;
+      await request(app.getHttpServer()).get('/users').expect(403);
+
+      await app.close();
+    });
+  });
 });
