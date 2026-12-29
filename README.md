@@ -1,98 +1,169 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# School Brain 🧠 — Backend API
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+**AI-Assisted, Offline-First School Management Platform — NestJS REST API**
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+[![NestJS](https://img.shields.io/badge/NestJS-11-E0234E?logo=nestjs)](https://nestjs.com)
+[![Prisma](https://img.shields.io/badge/Prisma-7.10-2D3748?logo=prisma)](https://www.prisma.io)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Supabase-3ECF8E?logo=postgresql)](https://supabase.com)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript)](https://www.typescriptlang.org)
 
-## Description
+Related repositories: [Main Project](https://github.com/bonsaabilu/school-brain) · [Frontend](https://github.com/bonsaabilu/school-brain-frontend)
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+---
 
-## Project setup
+## Table of Contents
+
+1. [Architecture & Responsibilities](#architecture--responsibilities)
+2. [PostgreSQL & Prisma Integration](#postgresql--prisma-integration)
+3. [Authentication & Security Controls](#authentication--security-controls)
+4. [API Modules & Endpoints](#api-modules--endpoints)
+5. [AI Service Integration](#ai-service-integration)
+6. [Environment Variables](#environment-variables)
+7. [Installation & Database Migrations](#installation--database-migrations)
+8. [Running the Application](#running-the-application)
+9. [Testing](#testing)
+10. [Deployment (Render & Supabase)](#deployment-render--supabase)
+
+---
+
+## Architecture & Responsibilities
+
+The backend is a modular **NestJS 11** REST API responsible for:
+
+- Authentication, password hashing (`bcrypt`), temporary credential emails (`nodemailer`), and JWT session management.
+- Role-based (`RolesGuard`) and permission-based (`PermissionGuard`) access control backed by PostgreSQL `RolePermission` records.
+- Resource-level ownership & relationship authorization (`AccessControlService`) preventing IDOR across students, parents, teachers, classes, attendance, grades, enrollments, and AI evaluations.
+- Input validation via global `ValidationPipe` (`whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`).
+- Interactive OpenAPI/Swagger documentation at `/api/docs`.
+
+---
+
+## PostgreSQL & Prisma Integration
+
+- **ORM**: Prisma 7 (`@prisma/client` + `@prisma/adapter-pg` + `pg` connection pool in `src/prisma/prisma.service.ts`).
+- **Configuration**: `prisma7.config.ts` points `datasource.url` to `DIRECT_URL` for migrations and configures `prisma/seed.ts`.
+- **Core Models** (`prisma/schema.prisma`):
+  `User`, `Student`, `Parent`, `ParentStudent`, `Teacher`, `Class`, `Subject`, `ClassSubject`, `Enrollment`, `Attendance`, `Grade`, `Note`, `RolePermission`.
+
+---
+
+## Authentication & Security Controls
+
+| Control | Implementation |
+| :--- | :--- |
+| **JWT Strategy** | `JwtStrategy` (`src/auth/strategies/jwt.strategy.ts`) verifies signature & `exp`, rejects revoked `jti` tokens, loads the user via `SAFE_USER_SELECT`, and rejects inactive (`isActive: false`) accounts. |
+| **Token Revocation** | `TokenBlacklistService` (`src/auth/token-blacklist.service.ts`) revokes JWT `jti` claims in memory on `POST /auth/logout` until natural expiration (`15m`). |
+| **RBAC & Permissions** | `RolesGuard` (`@Roles(...)`) + `PermissionGuard` (`@RequirePermissions(...)`) enforce both role membership and database-backed `RolePermission` grants. |
+| **IDOR / Scope Protection** | `AccessControlService` (`src/auth/access-control.service.ts`) restricts `STUDENT` to own records, `PARENT` to linked children (`ParentStudent`), `TEACHER` to assigned classes/class-subjects, and prevents `ADMIN` from modifying `SUPER_ADMIN` accounts. |
+| **Response Sanitization** | `SAFE_USER_SELECT` and `sanitizeUser` (`src/auth/constants/user-select.ts`) strip `passwordHash` from all API responses. |
+| **Rate Limiting** | `AuthRateLimitGuard` (`src/auth/guards/auth-rate-limit.guard.ts`) throttles `POST /auth/login`, `POST /auth/register`, and `POST /auth/change-password` (`HTTP 429`). |
+| **CORS** | `src/main.ts` restricts origins to `CORS_ORIGINS` (defaulting to the Vercel frontend domains and `http://localhost:3000`). |
+
+---
+
+## API Modules & Endpoints
+
+> Swagger UI is available at `GET /api/docs` with Bearer JWT authentication support.
+
+| Module | Base Route | Key Endpoints |
+| :--- | :--- | :--- |
+| **Auth** | `/auth` | `POST /register`, `POST /login`, `GET /me`, `POST /logout`, `POST /users`, `POST /change-password` |
+| **Users** | `/users` | `POST /`, `GET /`, `GET /:id`, `PATCH /:id/approve`, `PATCH /:id`, `DELETE /:id` |
+| **Students** | `/students` | `POST /`, `GET /`, `GET /:id`, `GET /:id/subjects`, `GET /user/:userId`, `PATCH /:id`, `DELETE /:id` |
+| **Teachers** | `/teachers` | `POST /`, `GET /`, `GET /user/:userId`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
+| **Parents** | `/parents` | `POST /`, `GET /`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
+| **Classes** | `/classes` | `POST /`, `GET /`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
+| **Subjects** | `/subjects` | `POST /`, `GET /`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
+| **Class Subjects** | `/class-subjects` | `POST /`, `GET /`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
+| **Enrollments** | `/enrollments` | `POST /`, `GET /`, `GET /class/:classId`, `GET /student/:studentId`, `GET /:id`, `DELETE /:id` |
+| **Attendance** | `/attendance` | `POST /`, `GET /`, `GET /student/:studentId`, `GET /class-subject/:classSubjectId`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
+| **Grades** | `/grades` | `POST /`, `GET /`, `GET /student/:studentId`, `GET /class-subject/:classSubjectId`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
+| **AI** | `/ai` | `GET /status`, `POST /evaluate-all`, `POST /evaluate-student/:id` |
+
+---
+
+## AI Service Integration
+
+`AiService` (`src/ai/ai.service.ts`) communicates with the Python FastAPI service (`AI_SERVICE_URL`) over HTTP:
+
+- `GET /ai/status`: Checks `/docs` on the AI service (`5000ms` timeout).
+- `POST /ai/evaluate-student/:id`: Evaluates a single student (with `AccessControlService` verification).
+- `POST /ai/evaluate-all`: Batch-evaluates all students (`SUPER_ADMIN` / `ADMIN` only).
+- Automatically triggers background risk re-evaluation when attendance or grades are recorded/updated, falling back to heuristic scoring if the external AI service is offline.
+
+---
+
+## Environment Variables
+
+Configure `.env` based on `.env.example`:
+
+| Variable | Required | Description |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | Yes | PostgreSQL connection string (Supabase transaction pooler, port `6543`, `?pgbouncer=true`) |
+| `DIRECT_URL` | Yes | Direct/session PostgreSQL URL for Prisma migrations (port `5432`) |
+| `JWT_SECRET` | Yes | Secret key used to sign and verify JWT access tokens |
+| `AI_SERVICE_URL` | Yes | Base URL of the FastAPI AI service (e.g. `https://school-brain-ai.onrender.com`) |
+| `MAIL_HOST` | No | SMTP host (e.g. `smtp.gmail.com`) |
+| `MAIL_PORT` | No | SMTP port (e.g. `587`) |
+| `MAIL_USER` | No | SMTP username |
+| `MAIL_PASSWORD` | No | SMTP password / app password |
+| `MAIL_FROM` | No | Sender display address |
+| `CORS_ORIGINS` | No | Comma-separated allowed frontend origins |
+| `AUTH_RATE_LIMIT_MAX` | No | Max auth requests per window (default: `15`) |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | No | Auth rate-limit window in ms (default: `60000`) |
+| `PORT` | No | HTTP server port (default: `5000`) |
+
+---
+
+## Installation & Database Migrations
 
 ```bash
-$ npm install
+npm install
+cp .env.example .env
+# Edit .env with your Supabase/PostgreSQL credentials and JWT_SECRET
+
+# Apply Prisma migrations
+npx prisma migrate deploy --config prisma7.config.ts
+
+# Seed initial Super Admin and RolePermission matrix
+npx prisma db seed --config prisma7.config.ts
 ```
 
-## Compile and run the project
+---
+
+## Running the Application
 
 ```bash
-# development
-$ npm run start
+# Development (watch mode)
+npm run start:dev
 
-# watch mode
-$ npm run start:dev
+# Production build
+npm run build
 
-# production mode
-$ npm run start:prod
+# Start production server (runs node dist/main)
+npm run start:prod
 ```
 
-## Run tests
+---
+
+## Testing
 
 ```bash
-# unit tests
-$ npm run test
+# Run the security audit test suite (ESM mode required for @nestjs/jwt & @nestjs/passport v12)
+NODE_OPTIONS="--experimental-vm-modules" npx jest src/security/security.spec.ts --verbose
 
-# e2e tests
-$ npm run test:e2e
+# Run all Jest unit tests
+npm run test
 
-# test coverage
-$ npm run test:cov
+# Run E2E tests
+npm run test:e2e
 ```
 
-## Deployment
+---
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+## Deployment (Render & Supabase)
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+- **Live Backend URL**: `https://school-brain-backend.onrender.com/`
+- **Render Build Command**: `npm install && npm run build`
+- **Render Start Command**: `npm run start:prod`
+- **Supabase**: Ensure the database project is active (free-tier projects pause after inactivity) and configure `DATABASE_URL` and `DIRECT_URL` in Render Environment Variables.
